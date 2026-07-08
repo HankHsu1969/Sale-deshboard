@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>得來速網購｜銷售分析儀表板</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#f4f6fa; --card:#ffffff; --ink:#1e2a3a; --sub:#6b7a8c;
+    --blue:#1f6feb; --teal:#0fa3a3; --border:#e3e8ef;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Microsoft JhengHei","PingFang TC",sans-serif;background:var(--bg);color:var(--ink);padding:24px}
+  header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+  h1{font-size:26px}
+  .period{color:var(--sub);font-size:14px}
+  .note{color:var(--sub);font-size:12px;margin-bottom:18px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:20px}
+  .kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px 20px;box-shadow:0 1px 3px rgba(30,42,58,.06)}
+  .kpi .label{font-size:13px;color:var(--sub)}
+  .kpi .value{font-size:28px;font-weight:700;margin-top:6px}
+  .kpi .value small{font-size:14px;font-weight:400;color:var(--sub)}
+  .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px;box-shadow:0 1px 3px rgba(30,42,58,.06)}
+  .card h2{font-size:15px;margin-bottom:12px;color:var(--ink)}
+  .card-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+  .card-head h2{margin-bottom:0}
+  .pills{display:flex;gap:6px;flex-wrap:wrap}
+  .pill{border:1px solid var(--border);background:#fff;color:var(--sub);border-radius:999px;
+        padding:4px 14px;font-size:13px;cursor:pointer;font-family:inherit;transition:.15s}
+  .pill:hover{border-color:var(--blue);color:var(--blue)}
+  .pill.active{background:var(--blue);border-color:var(--blue);color:#fff}
+  .span-12{grid-column:span 12}.span-8{grid-column:span 8}.span-6{grid-column:span 6}.span-4{grid-column:span 4}
+  @media(max-width:900px){.span-8,.span-6,.span-4{grid-column:span 12}}
+  .chart-wrap{position:relative;height:300px}
+  .chart-tall{height:360px}
+  #loading{padding:40px;text-align:center;color:var(--sub)}
+  #error{display:none;padding:16px;background:#fdecea;color:#b3261e;border-radius:8px;margin-bottom:16px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🐟 得來速網購｜銷售分析儀表板</h1>
+  <span class="period" id="period"></span>
+</header>
+<p class="note">資料來源：Supabase 即時查詢（v_daily_sales / v_monthly_sales / v_channel_sales / v_channel_daily_sales / v_channel_monthly_sales / v_product_sales / v_city_sales，已排除取消訂單）</p>
+<div id="error"></div>
+<div id="loading">資料載入中…</div>
+
+<div id="content" style="display:none">
+  <div class="kpis">
+    <div class="kpi"><div class="label">總營收</div><div class="value" id="kpiRevenue"></div></div>
+    <div class="kpi"><div class="label">總訂單數</div><div class="value" id="kpiOrders"></div></div>
+    <div class="kpi"><div class="label">平均客單價</div><div class="value" id="kpiAov"></div></div>
+    <div class="kpi"><div class="label">平均每日訂單</div><div class="value" id="kpiDaily"></div></div>
+  </div>
+  <div class="grid">
+    <div class="card span-8"><h2>每月營收與訂單數</h2><div class="chart-wrap"><canvas id="chMonthly"></canvas></div></div>
+    <div class="card span-4"><h2>通路營收占比</h2><div class="chart-wrap"><canvas id="chChannel"></canvas></div></div>
+    <div class="card span-12">
+      <div class="card-head">
+        <h2>每日營收趨勢 <span id="trendChannel" style="color:var(--sub);font-weight:400;font-size:13px"></span></h2>
+        <div class="pills" id="channelPills"></div>
+      </div>
+      <div class="chart-wrap"><canvas id="chDaily"></canvas></div>
+    </div>
+    <div class="card span-12">
+      <div class="card-head">
+        <h2>各通路月銷售折線圖 <span style="color:var(--sub);font-weight:400;font-size:13px">（可複選通路）</span></h2>
+        <div class="pills" id="monthlyChannelPills"></div>
+      </div>
+      <div class="chart-wrap"><canvas id="chChannelMonthly"></canvas></div>
+    </div>
+    <div class="card span-6"><h2>商品營收 Top 10</h2><div class="chart-wrap chart-tall"><canvas id="chProduct"></canvas></div></div>
+    <div class="card span-6"><h2>縣市營收排行</h2><div class="chart-wrap chart-tall"><canvas id="chCity"></canvas></div></div>
+  </div>
+</div>
+
+<script>
+const SUPABASE_URL = "https://cbaapxvsgaqsogqijtzo.supabase.co";
+const ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNiYWFweHZzZ2Fxc29ncWlqdHpvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc1NDgyODgsImV4cCI6MjA5MzEyNDI4OH0.AuHsawxR-MltbgCMco1n6kL2oYlC4SFE0PbHHQgcMb8";
+
+async function q(path){
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` }
+  });
+  if(!r.ok) throw new Error(`${path} → HTTP ${r.status}`);
+  return r.json();
+}
+const twd = n => "NT$ " + Number(n).toLocaleString("zh-TW");
+const wan = n => (n/10000).toFixed(0) + " 萬";
+const PALETTE = ["#1f6feb","#0fa3a3","#f2994a","#9b59b6","#e05263","#2d9c5a","#f2c14e","#5d7290","#c96f4a","#7fb3d5"];
+
+(async () => {
+  try{
+    const [daily, monthly, channel, channelDaily, channelMonthly, product, city] = await Promise.all([
+      q("v_daily_sales?select=*&order=order_date"),
+      q("v_monthly_sales?select=*&order=sales_month"),
+      q("v_channel_sales?select=*&order=revenue.desc"),
+      q("v_channel_daily_sales?select=*&order=order_date&limit=1000"),
+      q("v_channel_monthly_sales?select=*&order=sales_month"),
+      q("v_product_sales?select=*&order=revenue.desc&limit=10"),
+      q("v_city_sales?select=*&order=revenue.desc"),
+    ]);
+
+    // KPI
+    const totalRev = monthly.reduce((a,m)=>a+Number(m.revenue),0);
+    const totalOrders = monthly.reduce((a,m)=>a+Number(m.order_count),0);
+    document.getElementById("period").textContent = `${daily[0].order_date} ~ ${daily[daily.length-1].order_date}`;
+    document.getElementById("kpiRevenue").textContent = twd(totalRev);
+    document.getElementById("kpiOrders").innerHTML = totalOrders.toLocaleString() + " <small>張</small>";
+    document.getElementById("kpiAov").textContent = twd(Math.round(totalRev/totalOrders));
+    document.getElementById("kpiDaily").innerHTML = Math.round(totalOrders/daily.length).toLocaleString() + " <small>張/天</small>";
+
+    Chart.defaults.font.family = '"Microsoft JhengHei","PingFang TC",sans-serif';
+    Chart.defaults.color = "#6b7a8c";
+
+    // 每月營收 + 訂單數（雙軸）
+    new Chart(chMonthly, { data: {
+        labels: monthly.map(m=>m.sales_month),
+        datasets: [
+          { type:"bar", label:"營收", data: monthly.map(m=>m.revenue), backgroundColor:"#1f6feb", borderRadius:6, yAxisID:"y" },
+          { type:"line", label:"訂單數", data: monthly.map(m=>m.order_count), borderColor:"#f2994a", backgroundColor:"#f2994a", tension:.3, yAxisID:"y1" },
+        ]},
+      options: { maintainAspectRatio:false,
+        scales: { y:{ ticks:{ callback:v=>wan(v) } }, y1:{ position:"right", grid:{drawOnChartArea:false} } },
+        plugins:{ tooltip:{ callbacks:{ label: c => c.dataset.label==="營收" ? " 營收 "+twd(c.raw) : " 訂單 "+Number(c.raw).toLocaleString()+" 張" } } } }
+    });
+
+    // 通路占比
+    new Chart(chChannel, { type:"doughnut", data:{
+        labels: channel.map(c=>c.channel),
+        datasets:[{ data: channel.map(c=>c.revenue), backgroundColor: PALETTE, borderWidth:2, borderColor:"#fff" }]},
+      options:{ maintainAspectRatio:false, cutout:"58%",
+        plugins:{ legend:{position:"bottom"},
+          tooltip:{ callbacks:{ label: c => ` ${c.label}: ${twd(c.raw)} (${(c.raw/totalRev*100).toFixed(1)}%)` } } } }
+    });
+
+    // 每日營收趨勢（可切換通路）
+    const channels = channel.map(c=>c.channel);       // 依營收排序的通路清單
+    const channelColor = {};
+    channels.forEach((c,i)=>channelColor[c]=PALETTE[i%PALETTE.length]);
+
+    const dailyChart = new Chart(chDaily, { type:"line", data:{
+        labels: daily.map(d=>d.order_date),
+        datasets:[{ label:"每日營收", data: daily.map(d=>d.revenue),
+          borderColor:"#0fa3a3", backgroundColor:"rgba(15,163,163,.12)", fill:true, pointRadius:0, borderWidth:1.5, tension:.25 }]},
+      options:{ maintainAspectRatio:false,
+        scales:{ x:{ ticks:{ maxTicksLimit:12 } }, y:{ ticks:{ callback:v=>wan(v) } } },
+        plugins:{ legend:{display:false}, tooltip:{ callbacks:{ label: c=>" "+twd(c.raw) } } } }
+    });
+
+    function hexToRgba(hex, a){
+      const n = parseInt(hex.slice(1),16);
+      return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`;
+    }
+    function showTrend(sel){
+      let labels, values, color;
+      if(sel === "全部"){
+        labels = daily.map(d=>d.order_date);
+        values = daily.map(d=>Number(d.revenue));
+        color  = "#0fa3a3";
+      } else {
+        const rows = channelDaily.filter(r=>r.channel === sel);
+        labels = rows.map(r=>r.order_date);
+        values = rows.map(r=>Number(r.revenue));
+        color  = channelColor[sel] || "#1f6feb";
+      }
+      dailyChart.data.labels = labels;
+      dailyChart.data.datasets[0].data = values;
+      dailyChart.data.datasets[0].borderColor = color;
+      dailyChart.data.datasets[0].backgroundColor = hexToRgba(color, .12);
+      dailyChart.update();
+      document.getElementById("trendChannel").textContent = sel === "全部" ? "" : `— ${sel}`;
+      document.querySelectorAll("#channelPills .pill").forEach(b=>b.classList.toggle("active", b.dataset.ch === sel));
+    }
+
+    const pillBox = document.getElementById("channelPills");
+    ["全部", ...channels].forEach(ch => {
+      const b = document.createElement("button");
+      b.className = "pill";
+      b.dataset.ch = ch;
+      b.textContent = ch;
+      b.onclick = () => showTrend(ch);
+      pillBox.appendChild(b);
+    });
+    showTrend("全部");
+
+    // 各通路月銷售折線圖（可複選通路）
+    const monthLabels = monthly.map(m=>m.sales_month);
+    const channelMonthlyChart = new Chart(chChannelMonthly, { type:"line", data:{
+        labels: monthLabels, datasets: [] },
+      options:{ maintainAspectRatio:false,
+        scales:{ y:{ ticks:{ callback:v=>wan(v) } } },
+        plugins:{ legend:{ position:"bottom" },
+          tooltip:{ callbacks:{ label: c=>` ${c.dataset.label}: ${twd(c.raw)}` } } } }
+    });
+
+    const selectedChannels = new Set(channels);   // 預設全選
+    function renderChannelMonthly(){
+      channelMonthlyChart.data.datasets = channels
+        .filter(ch => selectedChannels.has(ch))
+        .map(ch => {
+          const rows = channelMonthly.filter(r=>r.channel === ch);
+          const byMonth = Object.fromEntries(rows.map(r=>[r.sales_month, Number(r.revenue)]));
+          return {
+            label: ch,
+            data: monthLabels.map(m => byMonth[m] ?? 0),
+            borderColor: channelColor[ch],
+            backgroundColor: channelColor[ch],
+            tension: .3,
+            borderWidth: 2,
+            pointRadius: 3,
+          };
+        });
+      channelMonthlyChart.update();
+      document.querySelectorAll("#monthlyChannelPills .pill")
+        .forEach(b=>b.classList.toggle("active", selectedChannels.has(b.dataset.ch)));
+    }
+
+    const mPillBox = document.getElementById("monthlyChannelPills");
+    channels.forEach(ch => {
+      const b = document.createElement("button");
+      b.className = "pill";
+      b.dataset.ch = ch;
+      b.textContent = ch;
+      b.style.setProperty("--c", channelColor[ch]);
+      b.onclick = () => {
+        if(selectedChannels.has(ch)){
+          if(selectedChannels.size === 1) return;   // 至少保留一條線
+          selectedChannels.delete(ch);
+        } else {
+          selectedChannels.add(ch);
+        }
+        renderChannelMonthly();
+      };
+      mPillBox.appendChild(b);
+    });
+    renderChannelMonthly();
+
+    // 商品 Top 10（橫向）
+    new Chart(chProduct, { type:"bar", data:{
+        labels: product.map(p=>p.product_name),
+        datasets:[{ data: product.map(p=>p.revenue), backgroundColor:"#1f6feb", borderRadius:6 }]},
+      options:{ indexAxis:"y", maintainAspectRatio:false,
+        scales:{ x:{ ticks:{ callback:v=>wan(v) } } },
+        plugins:{ legend:{display:false},
+          tooltip:{ callbacks:{ label: c=>` 營收 ${twd(c.raw)}｜銷量 ${Number(product[c.dataIndex].total_qty).toLocaleString()}` } } } }
+    });
+
+    // 縣市排行
+    new Chart(chCity, { type:"bar", data:{
+        labels: city.map(c=>c.city),
+        datasets:[{ data: city.map(c=>c.revenue), backgroundColor:"#0fa3a3", borderRadius:6 }]},
+      options:{ indexAxis:"y", maintainAspectRatio:false,
+        scales:{ x:{ ticks:{ callback:v=>wan(v) } } },
+        plugins:{ legend:{display:false}, tooltip:{ callbacks:{ label: c=>" "+twd(c.raw) } } } }
+    });
+
+    document.getElementById("loading").style.display="none";
+    document.getElementById("content").style.display="block";
+  } catch(e){
+    document.getElementById("loading").style.display="none";
+    const el = document.getElementById("error");
+    el.style.display="block";
+    el.textContent = "資料載入失敗：" + e.message +
+      "（請確認網路可連到 " + SUPABASE_URL + "，若在公司網路請檢查防火牆是否擋住 supabase.co）";
+  }
+})();
+</script>
+</body>
+</html>
